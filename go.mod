@@ -2,6 +2,8 @@ module github.com/krakenkey/terraform-provider-krakenkey
 
 go 1.26.12
 
+toolchain go1.27.5
+
 require (
 	github.com/hashicorp/terraform-plugin-framework v1.19.0
 	github.com/hashicorp/terraform-plugin-framework-timeouts v0.7.0
