@@ -100,7 +100,11 @@ CI fails if `docs/` is out of date.
 
 ## Releasing
 
-Pushing a `v*` tag runs `.github/workflows/release.yml`. GoReleaser builds the provider for each platform and writes the files the Terraform Registry expects: one zip per platform, `SHA256SUMS`, its detached GPG signature, and the registry manifest.
+Run **Actions > Cut release > Run workflow** on `main` with the version, for example `v1.2.3`. The workflow refuses to run if the tag already exists or `test.yml` has not passed on the commit. Otherwise it tags the commit and starts `.github/workflows/release.yml` on the tag. If the tag exists but its release never started, run **Release** with that tag selected instead of a branch.
+
+Pushing a `v*` tag by hand still starts the release too. Do that for prereleases such as `v1.2.3-rc.1`, which **Cut release** does not accept.
+
+GoReleaser builds the provider for each platform and writes the files the Terraform Registry expects: one zip per platform, `SHA256SUMS`, its detached GPG signature, and the registry manifest.
 
 The checksums are signed with a dedicated signing subkey of the KrakenKey release key. The `release` environment holds only that subkey and its passphrase. The workflow imports it into a throwaway keyring (`scripts/import-signing-key.sh`) and refuses to run if the export includes the primary secret key. The public key registered with the Terraform Registry contains only this subkey.
 
