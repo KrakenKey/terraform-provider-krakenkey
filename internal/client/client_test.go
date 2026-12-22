@@ -6,6 +6,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestAPIErrorMessages(t *testing.T) {
@@ -34,7 +35,9 @@ func TestAPIErrorMessages(t *testing.T) {
 				_, _ = w.Write([]byte(tc.body))
 			}))
 			defer srv.Close()
-			_, err := New(srv.URL, "kk_test", "test").CreateCertificate(context.Background(), "csr")
+			c := New(srv.URL, "kk_test", "test")
+			c.sleep = func(context.Context, time.Duration) error { return nil }
+			_, err := c.CreateCertificate(context.Background(), "csr")
 			if err == nil || !strings.Contains(err.Error(), tc.want) {
 				t.Fatalf("got %v, want it to contain %q", err, tc.want)
 			}

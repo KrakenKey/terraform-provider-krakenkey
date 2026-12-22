@@ -33,6 +33,7 @@ type Client struct {
 	apiKey    string
 	userAgent string
 	http      *http.Client
+	sleep     sleepFunc
 }
 
 func New(baseURL, apiKey, userAgent string) *Client {
@@ -44,6 +45,7 @@ func New(baseURL, apiKey, userAgent string) *Client {
 		apiKey:    apiKey,
 		userAgent: userAgent,
 		http:      &http.Client{Timeout: 30 * time.Second},
+		sleep:     sleep,
 	}
 }
 
@@ -95,7 +97,7 @@ type createResponse struct {
 // for a repeat of the same CSR within 15 minutes, so retrying is safe.
 func (c *Client) CreateCertificate(ctx context.Context, csrPEM string) (int, error) {
 	var out createResponse
-	if err := c.do(ctx, http.MethodPost, "/certs/tls", map[string]string{"csrPem": csrPEM}, &out); err != nil {
+	if err := c.doRepeatable(ctx, http.MethodPost, "/certs/tls", map[string]string{"csrPem": csrPEM}, &out); err != nil {
 		return 0, err
 	}
 	return out.ID, nil
@@ -125,14 +127,49 @@ func (c *Client) RevokeCertificate(ctx context.Context, id int) error {
 	return c.do(ctx, http.MethodPost, fmt.Sprintf("/certs/tls/%d/revoke", id), map[string]any{}, nil)
 }
 
+// do sends a request and retries it as described at retryDelay. GET and PATCH
+// give the same result when repeated. DELETE isn't repeated after an unclear
+// failure: the second one would answer 404 for a delete that worked.
 func (c *Client) do(ctx context.Context, method, path string, body, out any) error {
-	var reader io.Reader
+	return c.send(ctx, method, path, body, out, method == http.MethodGet || method == http.MethodPatch)
+}
+
+// doRepeatable is do for a POST that the API answers the same way twice.
+func (c *Client) doRepeatable(ctx context.Context, method, path string, body, out any) error {
+	return c.send(ctx, method, path, body, out, true)
+}
+
+func (c *Client) send(ctx context.Context, method, path string, body, out any, repeatable bool) error {
+	var buf []byte
 	if body != nil {
-		buf, err := json.Marshal(body)
-		if err != nil {
+		var err error
+		if buf, err = json.Marshal(body); err != nil {
 			return err
 		}
-		reader = bytes.NewReader(buf)
+	}
+	for attempt := 1; ; attempt++ {
+		err := c.sendOnce(ctx, method, path, buf, out)
+		if err == nil || ctx.Err() != nil {
+			return err
+		}
+		delay, ok := retryDelay(err, repeatable, attempt)
+		if !ok {
+			return err
+		}
+		// No point in waiting past the deadline: report the API's error now.
+		if deadline, set := ctx.Deadline(); set && time.Until(deadline) <= delay {
+			return err
+		}
+		if c.sleep(ctx, delay) != nil {
+			return err
+		}
+	}
+}
+
+func (c *Client) sendOnce(ctx context.Context, method, path string, body []byte, out any) error {
+	var reader io.Reader
+	if body != nil {
+		reader = bytes.NewReader(body)
 	}
 	req, err := http.NewRequestWithContext(ctx, method, c.baseURL+path, reader)
 	if err != nil {
@@ -149,12 +186,12 @@ func (c *Client) do(ctx context.Context, method, path string, body, out any) err
 
 	resp, err := c.http.Do(req)
 	if err != nil {
-		return err
+		return &transportError{err}
 	}
 	defer resp.Body.Close()
 	data, err := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
 	if err != nil {
-		return err
+		return &transportError{err}
 	}
 
 	if resp.StatusCode < 200 || resp.StatusCode > 299 {

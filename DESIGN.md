@@ -312,7 +312,8 @@ Seen against the staging API on 2026-10-06. The provider passes the API's messag
 
 - **Missing scope:** 403, `This API key needs the certs:issue scope for this request.`
 - **Certificate, domain and API key plan limits:** 402, for example `Total active certificate limit reached`. Endpoint and region limits return 403 with a body that has `code: "plan_limit_exceeded"` (plus `limit`, `current` and `plan`, except for plans without hosted monitoring, which omit `limit` and `current`). The provider appends them to the message, for example `Endpoint limit reached (limit 3, in use 3, plan free)`.
-- **Rate limits:** 429 with `Retry-After` in seconds. Issuance, renewal, retry, revocation and domain verification share the hourly "expensive" bucket (5 an hour on Free), so a plan that creates and replaces several certificates can run out mid-apply. The provider adds the retry time to the error rather than waiting, since the wait can be close to an hour.
+- **Rate limits:** 429 with `Retry-After` in seconds. Issuance, renewal, retry, revocation and domain verification share the hourly "expensive" bucket (5 an hour on Free), so a plan that creates and replaces several certificates can run out mid-apply. When `Retry-After` is 90 seconds or less (the per-minute limits), the provider waits and tries again, up to 4 attempts. For a longer wait it adds the retry time to the error instead, since the wait can be close to an hour.
+- **Server and connection errors:** 500, 502, 503, 504 and dropped connections are retried with a growing wait (about 1, 2 and 4 seconds) for reads, updates and certificate requests, which the API answers the same way twice. Other creates, revocations and deletes are not repeated, because the first one may have gone through.
 
 ## Open design questions
 
