@@ -1,6 +1,6 @@
 # Provider design
 
-> **Implemented, not released.** Every resource and data source described here is built and tested against a fake API, and `krakenkey_certificate` has also been run against the staging API. Nothing is released yet. See the status notice in [README.md](README.md).
+> **Implemented and released.** Every resource and data source described here is built and tested against a fake API, and `krakenkey_certificate` has also been run against the staging API.
 
 ## v1 decisions (2026-10-06)
 
@@ -116,7 +116,7 @@ KrakenKey takes a CSR, not key parameters, and never sees the private key. The n
 |----------|------|----------|-------------|
 | `csr_pem` | string | yes | PEM CSR, e.g. from `tls_cert_request`. Changing it forces a new resource. |
 | `auto_renew` | bool | no | Server-side automatic renewal. Default `true` (the API default). Updated in place with `PATCH`. |
-| `revoke_on_destroy` | bool | no | Default `false`: destroy and replacement only remove the certificate from state. `true` revokes it first. |
+| `revoke_on_destroy` | bool | no | Default `false`: destroy and replacement only remove the certificate from state. `true` revokes it first, unless it is already revoked or never became valid. Only the member who requested a certificate can revoke it. |
 | `timeouts.create` | string | no | How long create waits for issuance. Default `20m`. |
 
 #### Attributes
@@ -124,7 +124,7 @@ KrakenKey takes a CSR, not key parameters, and never sees the private key. The n
 | Attribute | Type | Source | Description |
 |-----------|------|--------|-------------|
 | `id` | string | API | Certificate ID. The API uses a number; the provider stores it as a string. |
-| `status` | string | API | `pending`, `issuing`, `issued`, `failed`, `renewing`, `revoking` or `revoked` |
+| `status` | string | API | `awaiting_csr`, `pending`, `issuing`, `issued`, `failed`, `renewing`, `revoking` or `revoked` |
 | `failure_reason` | string | API `failureReason` | Why the last issuance or renewal failed, if it did |
 | `cert_pem` | string | API `crtPem` | Leaf certificate |
 | `chain_pem` | string | API `chainPem` | Intermediates only |
@@ -135,7 +135,15 @@ KrakenKey takes a CSR, not key parameters, and never sees the private key. The n
 
 Create posts the CSR and saves the ID to state straight away, so a timeout or failure can't orphan the certificate. It then polls `GET /certs/tls/:id` until the status is `issued` (success) or `failed` (error that includes `failure_reason`). Issuance usually takes 2 to 5 minutes, so the resource needs a configurable create timeout. Submitting the same CSR again within 15 minutes returns the existing certificate instead of a new one (or 409 while the first request is still being created, which is safe to retry). That makes a retried create safe.
 
-When auto-renew is on, KrakenKey renews on the server and the PEM and expiry attributes change. Those are computed values, so the next refresh picks them up without showing a diff on any argument. The PEM attributes only change while the status is `issued`: during a renewal, or after a failed one, they keep the last issued certificate, so resources that deploy it never see it go empty.
+When auto-renew is on, KrakenKey renews on the server and the PEM and expiry attributes change. Those are computed values, so the next refresh picks them up without showing a diff on any argument. During a renewal, or after a failed one, the PEM attributes keep the last issued certificate, so resources that deploy it never see it go empty.
+
+An update in place (`auto_renew`, `revoke_on_destroy`, `timeouts`) keeps every computed value as planned. Otherwise the plan would show `fullchain_pem` and `expires_at_unix` as unknown, and with them a change to everything that deploys the certificate.
+
+Changes made outside Terraform:
+
+- **Revoked** or **failed** (the first issuance failed, or a renewal failed after the certificate had expired): the plan replaces the certificate. `revoking` changes nothing yet, because a failed revocation goes back to `issued`. The replacement uses the same CSR unless it changes too, so the plan warns that the private key stays the same after a revocation.
+- **A renewal that failed while the certificate was still valid:** the status stays `issued` with the same PEM. The plan shows a warning with the reason, and KrakenKey tries again on its own.
+- **Renewed with another CSR**, for example by the CLI on the host: `csr_pem` differs, so the plan replaces the certificate to go back to the configured key. `ignore_changes = [csr_pem]` accepts the new CSR. The provider only looks at this while the status is `issued`: during a renewal the API already shows the new CSR and takes it back if the renewal fails. For `managedBy: connector` it doesn't look at all, because a connector uses a new key for every renewal.
 
 Certificates are public (all Let's Encrypt certificates are logged to Certificate Transparency), so the PEM attributes do not need `Sensitive: true`. The secret is the private key behind the CSR; see [Private keys](#private-keys).
 
@@ -143,7 +151,7 @@ Deploy `fullchain_pem`, not `cert_pem`. Some clients fetch a missing intermediat
 
 Let's Encrypt plans to move to Merkle Tree Certificates (staging late 2026, production 2027). MTC does not use the `chain_pem` / `fullchain_pem` model, so these attributes will need a compatibility review before then.
 
-Import: by certificate ID. Read fills `csr_pem` from the API's `rawCsr` when state has none, and otherwise keeps the configured value unless the content differs beyond surrounding whitespace.
+Import: by certificate ID. Read fills `csr_pem` from the API's `rawCsr` when state has none, and otherwise keeps the configured value unless the certificate has another CSR, ignoring line endings and wrapping.
 
 ```hcl
 resource "krakenkey_certificate" "web" {
@@ -198,7 +206,7 @@ resource "krakenkey_endpoint" "api" {
 
 ### `krakenkey_endpoint_region`
 
-Adds one hosted probe region to an endpoint. API: `POST /endpoints/:id/regions`, `DELETE /endpoints/:id/regions/:region`, with reads from `GET /endpoints/:id`. Hosted monitoring needs the Starter plan or above, and plan limits on regions and hosted endpoints apply (an error body with `code: "plan_limit_exceeded"`).
+Adds one hosted probe region to an endpoint. API: `POST /endpoints/:id/regions`, `DELETE /endpoints/:id/regions/:region`, with reads from `GET /endpoints/:id`. Plan limits on regions and hosted endpoints apply (an error body with `code: "plan_limit_exceeded"`).
 
 #### Arguments
 
@@ -232,7 +240,7 @@ A Slack, Teams or signed-webhook channel for alerts. API: `GET/POST /notificatio
 | `name` | string | yes | Display name, up to 100 characters. The API trims surrounding whitespace, so the provider rejects it at plan time. |
 | `url_wo` | string, write-only | yes | Incoming webhook URL. The URL is a credential and the API only returns it masked, so the provider never stores it. |
 | `url_wo_version` | number | yes | Change it to send a new URL. |
-| `events` | set of strings | no | Events to send. Defaults to the API's default set (`cert.failed`, `cert.expiring`, `cert.revoked`, `cert.replacement_requested`, `domain.verification_failed`, `endpoint.scan_failed`). An empty set is allowed and sends nothing. |
+| `events` | set of strings | no | Events to send. Defaults to `cert.failed`, `cert.expiring`, `cert.revoked`, `cert.replacement_requested`, `domain.verification_failed` and `endpoint.scan_failed`. The API's own default also has `deploy.failed` and `connector.stale`, which came later. An empty set is allowed and sends nothing. |
 | `enabled` | bool | no | Default `true`. |
 
 Computed: `id`, `url_masked` (scheme, host and the last 4 characters of the URL). For `webhook` channels the API returns the signing secret once, on create. The provider exposes it as a sensitive `signing_secret` attribute, so it is in state; the receiver needs it, and it can be rotated in the dashboard. Rotating it from Terraform is left out because every run would rotate it, and a secret rotated in the dashboard is not reflected in state.
@@ -242,7 +250,7 @@ How the provider maps to the API:
 - There is no `GET /notifications/channels/:id`. Read lists the account's channels and looks for the ID; a channel missing from the list is removed from state.
 - `PATCH` accepts `url`, so a new URL is an in-place update. The provider sends `url` only when `url_wo_version` changes; changing `url_wo` alone plans nothing, because Terraform does not diff write-only values. `name`, `events` and `enabled` are sent on every update.
 - `type` and `events` are checked at plan time against the API's lists. URL rules (Slack must be `https://hooks.slack.com/services/...`, Teams must be a Workflows URL, webhooks must use https and resolve to public addresses) are left to the API, whose 400 message is passed through.
-- An account can have at most 10 channels. Creating an eleventh returns 400.
+- The plan limits the number of channels. Creating one more returns 402.
 
 Import: by channel UUID. `url_wo` cannot be imported, and state has no `url_wo_version` afterwards, so the first apply after an import sends the configured URL once. `signing_secret` is null after import.
 
@@ -252,11 +260,29 @@ Write-only arguments need Terraform 1.11 or OpenTofu 1.11.
 
 ### Data source `krakenkey_certificate`
 
-Reads a certificate by ID (`GET /certs/tls/:id`). Argument: `id` (string, required). Attributes: the computed attributes of the resource, plus `auto_renew` (and `csr_pem`, from the API's `rawCsr`). The PEM attributes and expiry are only set while the certificate is issued, and a missing certificate is an error.
+Reads a certificate by ID (`GET /certs/tls/:id`). Argument: `id` (string, required). Attributes: the computed attributes of the resource, plus `auto_renew` (and `csr_pem`, from the API's `rawCsr`). The PEM attributes and expiry are set while the status is `issued` or `renewing`, and a missing certificate is an error.
 
 ```hcl
 data "krakenkey_certificate" "existing" {
   id = "42"
+}
+```
+
+### Data source `krakenkey_certificates`
+
+Lists certificates (`GET /certs/tls`). The API returns all of them at once, without paging or filters, so the provider filters and sorts by ID itself.
+
+| Argument | Type | Required | Description |
+|----------|------|----------|-------------|
+| `domain` | string | no | Only certificates with a name that is this domain or is under it |
+| `statuses` | set of strings | no | Only certificates with one of these statuses. A set, because a certificate in use is `issued` or `renewing`: with a single status it would drop out of a `for_each` during each renewal. |
+
+`certificates` is a list of `id`, `names`, `status`, `auto_renew`, `managed_by`, `expires_at`, `expires_at_unix`, `renew_after`, `renewal_count` and `failure_reason`. The names come from the CSR, or from the request for a certificate still waiting for one. PEMs are left out to keep the state small; the `krakenkey_certificate` data source has them.
+
+```hcl
+data "krakenkey_certificates" "example" {
+  domain   = "example.com"
+  statuses = ["issued", "renewing"]
 }
 ```
 
@@ -315,6 +341,14 @@ Seen against the staging API on 2026-10-06. The provider passes the API's messag
 - **Rate limits:** 429 with `Retry-After` in seconds. Issuance, renewal, retry, revocation and domain verification share the hourly "expensive" bucket (5 an hour on Free), so a plan that creates and replaces several certificates can run out mid-apply. When `Retry-After` is 90 seconds or less (the per-minute limits), the provider waits and tries again, up to 4 attempts. For a longer wait it adds the retry time to the error instead, since the wait can be close to an hour.
 - **Server and connection errors:** 500, 502, 503, 504 and dropped connections are retried with a growing wait (about 1, 2 and 4 seconds) for reads, updates and certificate requests, which the API answers the same way twice. Other creates, revocations and deletes are not repeated, because the first one may have gone through.
 
+- **Rejected key:** 401. The provider sends its first request alone and nothing more after a 401, because ten rejected keys within 15 minutes lock the caller's IP address out.
+- **404:** a resource only leaves the state when the API itself says that it does not exist. A 404 from a proxy, or for a path the API doesn't have, is an error.
+- **Outage during issuance:** once the certificate request is in, server and connection errors don't end the wait; the create timeout does.
+
+## Logging
+
+The client logs each request and response at debug level (method, path, status, duration), retries as warnings, and bodies at trace level. Bodies are reduced to an allowlist of fields, so a field the API adds later is left out until someone lists it. On top of that, the API key, webhook URLs and anything that looks like an API key or PEM are masked. Resources log what they created, changed and deleted, polling, and why something left the state. The API has no request IDs to log. Failures are not logged separately: they are Terraform errors already.
+
 ## Open design questions
 
 1. **CNAME delegation failures.** Either the documented examples carry `depends_on` (as above), or the certificate resource retries with `POST /certs/tls/:id/retry` for a while when `failure_reason` reports a delegation problem, to cover DNS propagation delay.
@@ -329,6 +363,6 @@ Several issues in this repository (#2, #3, #7, #10, #13, #14, #18, #19) were wri
 
 - The API has no DNS provider resource, so `krakenkey_dns_provider` has nothing to call. Notification channels now exist (KrakenKey/app#137) and are covered by `krakenkey_alert_channel`.
 - The API never returns a private key (`private_key_pem`), and it supports Let's Encrypt only (no `cert_provider`, no OV or EV `type`).
-- Certificate status values are the seven listed above, not `active` or `expired`.
-- There is no lookup of a certificate by domain name; that would mean listing all certificates and filtering by the CSR's names.
+- Certificate status values are the ones listed above, not `active` or `expired`.
+- The API has no lookup of a certificate by domain name. `krakenkey_certificates` lists all certificates and filters by the names in the CSR.
 - The API key env var in #2 is `KRAKENKEY_API_KEY`; the provider uses `KK_API_KEY` to match the CLI.

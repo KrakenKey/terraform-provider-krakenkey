@@ -17,7 +17,7 @@ terraform {
 }
 ```
 
-Reference docs for every resource and data source are on the [Terraform Registry](https://registry.terraform.io/providers/krakenkey/krakenkey/latest/docs) and in [`docs/`](docs/). Versions before 1.0 can change names, types and behavior between minor releases; check the release notes before upgrading.
+Reference docs for every resource and data source are on the [Terraform Registry](https://registry.terraform.io/providers/krakenkey/krakenkey/latest/docs) and in [`docs/`](docs/). Versions before 1.0 can change names, types and behavior between minor releases; check the [changelog](CHANGELOG.md) before upgrading.
 
 ## Resources and data sources
 
@@ -29,9 +29,10 @@ The provider wraps the KrakenKey REST API (`https://api.krakenkey.io`).
 | Resource | `krakenkey_domain_verification` | Verify a domain once its TXT record is published |
 | Resource | `krakenkey_certificate` | Submit a CSR and wait for the issued certificate |
 | Resource | `krakenkey_endpoint` | Monitor a TLS endpoint |
-| Resource | `krakenkey_endpoint_region` | Add a hosted probe region to an endpoint (Starter plan and above) |
-| Resource | `krakenkey_alert_channel` | Send certificate and endpoint alerts to a webhook, Slack, Discord or Teams |
+| Resource | `krakenkey_endpoint_region` | Add a hosted probe region to an endpoint |
+| Resource | `krakenkey_alert_channel` | Send certificate and endpoint alerts to Slack, Teams or a signed webhook |
 | Data source | `krakenkey_certificate` | Read a certificate by ID |
+| Data source | `krakenkey_certificates` | List certificates, by domain and status |
 | Data source | `krakenkey_endpoint` | Read an endpoint by ID |
 
 Examples for each are in [`examples/`](examples/).
@@ -111,6 +112,24 @@ resource "krakenkey_domain_verification" "example" {
 ```
 
 Destroying a certificate keeps it valid in KrakenKey unless `revoke_on_destroy = true`. KrakenKey renews it on the server; how the renewed certificate reaches your servers is covered in [DESIGN.md](DESIGN.md#renewal-delivery).
+
+## Changes made outside Terraform
+
+| What happened | What the next plan shows |
+|---------------|--------------------------|
+| KrakenKey renewed a certificate | No change to it; resources that use its PEM or expiry update |
+| A renewal failed, the current certificate is still valid | A warning with the reason |
+| A certificate was revoked, or failed | Replacement |
+| A certificate was renewed with another CSR | Replacement, to go back to `csr_pem`. Use `ignore_changes = [csr_pem]` to accept the new CSR. Connector-managed certificates are left alone |
+| A domain lost its verification | `krakenkey_domain_verification` is created again, which verifies it |
+| A setting such as `auto_renew` or `label` was changed | An update in place that sets it back |
+| Something was deleted | Create |
+
+An API error, a rate limit or a rejected API key stops the plan and changes nothing in state.
+
+## Troubleshooting
+
+`TF_LOG_PROVIDER=DEBUG terraform plan` logs each API request with its status and duration, retries, and why a resource left the state. `TF_LOG_PROVIDER=TRACE` adds request and response bodies, reduced to fields that are safe to share. API keys, CSRs, PEMs, webhook URLs and signing secrets are never logged.
 
 ## Contributing
 
