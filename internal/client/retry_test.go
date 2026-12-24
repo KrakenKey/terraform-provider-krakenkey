@@ -13,6 +13,7 @@ import (
 type reply struct {
 	status     int // 0 drops the connection
 	retryAfter string
+	body       string
 }
 
 // retryServer answers with each reply in turn, then with 200. It returns a
@@ -34,6 +35,7 @@ func retryServer(t *testing.T, replies ...reply) (c *Client, calls *atomic.Int32
 			w.Header().Set("Retry-After", r.retryAfter)
 		}
 		w.WriteHeader(r.status)
+		_, _ = w.Write([]byte(r.body))
 	}))
 	t.Cleanup(srv.Close)
 	c = New(srv.URL, "kk_test", "test")
@@ -58,20 +60,24 @@ func TestRetries(t *testing.T) {
 		wantCalls  int
 		wantStatus int // 0 for success, -1 for a connection error
 	}{
-		{"429 on a read", get, []reply{{429, "20"}}, 2, 0},
-		{"429 on a write", revoke, []reply{{429, "20"}}, 2, 0},
-		{"429 past the wait limit", get, []reply{{429, "3593"}}, 1, 429},
-		{"429 without Retry-After", get, []reply{{429, ""}}, 1, 429},
-		{"502 then 503 on a read", get, []reply{{502, ""}, {503, ""}}, 3, 0},
-		{"500 on a read that lasts", get, []reply{{500, ""}, {500, ""}, {500, ""}, {500, ""}, {500, ""}}, 4, 500},
-		{"502 on a patch", patch, []reply{{502, ""}}, 2, 0},
-		{"502 on a certificate request", create, []reply{{502, ""}}, 2, 0},
-		{"502 on another write", revoke, []reply{{502, ""}}, 1, 502},
-		{"502 on a delete", deleteDomain, []reply{{502, ""}}, 1, 502},
-		{"404", get, []reply{{404, ""}}, 1, 404},
-		{"402", create, []reply{{402, ""}}, 1, 402},
-		{"dropped connection on a read", get, []reply{{0, ""}}, 2, 0},
-		{"dropped connection on another write", revoke, []reply{{0, ""}}, 1, -1},
+		{"429 on a read", get, []reply{{429, "20", ""}}, 2, 0},
+		{"429 on a write", revoke, []reply{{429, "20", ""}}, 2, 0},
+		{"429 past the wait limit", get, []reply{{429, "3593", ""}}, 1, 429},
+		{"429 without Retry-After", get, []reply{{429, "", ""}}, 1, 429},
+		{"502 then 503 on a read", get, []reply{{502, "", ""}, {503, "", ""}}, 3, 0},
+		{"500 on a read that lasts", get, []reply{{500, "", ""}, {500, "", ""}, {500, "", ""}, {500, "", ""}, {500, "", ""}}, 4, 500},
+		{"502 on a patch", patch, []reply{{502, "", ""}}, 2, 0},
+		{"502 on a certificate request", create, []reply{{502, "", ""}}, 2, 0},
+		{"502 on another write", revoke, []reply{{502, "", ""}}, 1, 502},
+		{"502 on a delete", deleteDomain, []reply{{502, "", ""}}, 1, 502},
+		{"404", get, []reply{{404, "", `{"statusCode":404,"message":"Certificate #7 not found or access denied"}`}}, 1, 404},
+		{"404 from a proxy", get, []reply{{404, "", "404 page not found"}}, 2, 0},
+		{"401", get, []reply{{401, "", ""}}, 1, 401},
+		{"409 on a certificate request", create, []reply{{409, "", ""}}, 2, 0},
+		{"409 on another write", revoke, []reply{{409, "", ""}}, 1, 409},
+		{"402", create, []reply{{402, "", ""}}, 1, 402},
+		{"dropped connection on a read", get, []reply{{0, "", ""}}, 2, 0},
+		{"dropped connection on another write", revoke, []reply{{0, "", ""}}, 1, -1},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			c, calls, _ := retryServer(t, tt.replies...)
@@ -95,7 +101,7 @@ func TestRetries(t *testing.T) {
 }
 
 func TestRetryWaits(t *testing.T) {
-	c, _, waits := retryServer(t, reply{429, "20"}, reply{502, ""}, reply{502, ""})
+	c, _, waits := retryServer(t, reply{429, "20", ""}, reply{502, "", ""}, reply{502, "", ""})
 	if _, err := c.GetCertificate(context.Background(), 7); err != nil {
 		t.Fatal(err)
 	}
@@ -108,7 +114,7 @@ func TestRetryWaits(t *testing.T) {
 }
 
 func TestRetryStopsAtDeadline(t *testing.T) {
-	c, calls, waits := retryServer(t, reply{429, "20"})
+	c, calls, waits := retryServer(t, reply{429, "20", ""})
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	_, err := c.GetCertificate(ctx, 7)

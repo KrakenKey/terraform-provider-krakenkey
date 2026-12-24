@@ -404,7 +404,7 @@ func TestAlertChannel_invalidValues(t *testing.T) {
 			{
 				Config:      channelConfig(srv.URL, channelSlack("Ops", channelSlackURL, 1, `events = ["cert.issued", "cert.exploded"]`)),
 				PlanOnly:    true,
-				ExpectError: regexp.MustCompile(`"cert.exploded" is not an alert event`),
+				ExpectError: regexp.MustCompile(`"cert.exploded" is not a known alert event`),
 			},
 			{
 				Config:      channelConfig(srv.URL, channelSlack(" Ops", channelSlackURL, 1, "")),
@@ -439,7 +439,7 @@ func TestAlertChannel_deletedOutsideTerraform(t *testing.T) {
 
 func TestAlertChannel_import(t *testing.T) {
 	_, srv := newFakeChannelAPI(t)
-	cfg := channelConfig(srv.URL, channelSlack("Ops", channelSlackURL, 1, `events = ["cert.failed"]`))
+	cfg := channelConfig(srv.URL, channelSlack("Ops", channelSlackURL, 1, `events = ["cert.failed", "connector.stale"]`))
 	resource.UnitTest(t, resource.TestCase{
 		ProtoV6ProviderFactories: factories(),
 		Steps: []resource.TestStep{

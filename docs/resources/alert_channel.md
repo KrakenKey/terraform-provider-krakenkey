@@ -61,7 +61,7 @@ output "deploy_hook_signing_secret" {
 ### Optional
 
 - `enabled` (Boolean) Whether alerts are sent. Default true.
-- `events` (Set of String) Events to send: cert.issued, cert.renewed, cert.failed, cert.expiring, cert.revoked, cert.replacement_requested, domain.verification_failed, endpoint.scan_failed. Defaults to cert.failed, cert.expiring, cert.revoked, cert.replacement_requested, domain.verification_failed, endpoint.scan_failed. An empty set subscribes to nothing.
+- `events` (Set of String) Events to send: cert.issued, cert.renewed, cert.failed, cert.expiring, cert.revoked, cert.replacement_requested, domain.verification_failed, endpoint.scan_failed, deploy.failed, connector.stale. Defaults to cert.failed, cert.expiring, cert.revoked, cert.replacement_requested, domain.verification_failed, endpoint.scan_failed. An empty set subscribes to nothing.
 
 ### Read-Only
 

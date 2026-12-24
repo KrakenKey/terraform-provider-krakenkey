@@ -55,17 +55,13 @@ func retryDelay(err error, repeatable bool, attempt int) (time.Duration, bool) {
 				return 0, false
 			}
 			return apiErr.RetryAfter + jitter, true
-		case http.StatusInternalServerError, http.StatusBadGateway,
-			http.StatusServiceUnavailable, http.StatusGatewayTimeout:
+		case http.StatusConflict:
+			// Of the repeatable requests only a certificate request gets this,
+			// while the API still works on the first copy of it.
 			return backoff + jitter, repeatable
 		}
-		return 0, false
 	}
-	var transportErr *transportError
-	if errors.As(err, &transportErr) {
-		return backoff + jitter, repeatable
-	}
-	return 0, false
+	return backoff + jitter, repeatable && IsTransient(err)
 }
 
 // transportError is a request that got no complete response.

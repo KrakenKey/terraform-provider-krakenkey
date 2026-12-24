@@ -21,10 +21,14 @@ var (
 		"cert.replacement_requested",
 		"domain.verification_failed",
 		"endpoint.scan_failed",
+		"deploy.failed",
+		"connector.stale",
 	}
 
-	// DefaultAlertEvents is what the API subscribes a new channel to when the
-	// create request has no events.
+	// DefaultAlertEvents is what the provider subscribes a channel to when the
+	// configuration has no events. The API's own default also has
+	// deploy.failed and connector.stale; adding them here would change the
+	// channels of everyone who relies on this default.
 	DefaultAlertEvents = []string{
 		"cert.failed",
 		"cert.expiring",
@@ -69,6 +73,7 @@ func (c *Client) CreateAlertChannel(ctx context.Context, in CreateAlertChannelRe
 	if in.Events == nil {
 		in.Events = []string{}
 	}
+	ctx = maskSecrets(ctx, in.URL)
 	var out AlertChannel
 	if err := c.do(ctx, http.MethodPost, "/notifications/channels", in, &out); err != nil {
 		return nil, err
@@ -77,7 +82,7 @@ func (c *Client) CreateAlertChannel(ctx context.Context, in CreateAlertChannelRe
 }
 
 // GetAlertChannel finds one channel. The API has no GET by ID, so this lists
-// the account's channels (at most 10) and returns a 404 APIError when the ID
+// the account's channels and returns a 404 APIError when the ID
 // is not among them.
 func (c *Client) GetAlertChannel(ctx context.Context, id string) (*AlertChannel, error) {
 	var all []AlertChannel
@@ -93,6 +98,9 @@ func (c *Client) GetAlertChannel(ctx context.Context, id string) (*AlertChannel,
 }
 
 func (c *Client) UpdateAlertChannel(ctx context.Context, id string, in UpdateAlertChannelRequest) (*AlertChannel, error) {
+	if in.URL != nil {
+		ctx = maskSecrets(ctx, *in.URL)
+	}
 	var out AlertChannel
 	if err := c.do(ctx, http.MethodPatch, "/notifications/channels/"+url.PathEscape(id), in, &out); err != nil {
 		return nil, err
