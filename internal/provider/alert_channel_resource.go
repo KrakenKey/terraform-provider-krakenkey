@@ -18,6 +18,7 @@ import (
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/stringplanmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/schema/validator"
 	"github.com/hashicorp/terraform-plugin-framework/types"
+	"github.com/hashicorp/terraform-plugin-log/tflog"
 
 	"github.com/krakenkey/terraform-provider-krakenkey/internal/client"
 )
@@ -103,7 +104,7 @@ func (r *alertChannelResource) Schema(_ context.Context, _ resource.SchemaReques
 				Optional:    true,
 				Computed:    true,
 				Default:     setdefault.StaticValue(types.SetValueMust(types.StringType, defaultEvents)),
-				Validators:  []validator.Set{alertChannelEventsValidator{}},
+				Validators:  []validator.Set{setOneOf{allowed: client.AlertEvents, noun: "alert event"}},
 			},
 			"enabled": schema.BoolAttribute{
 				Description: "Whether alerts are sent. Default true.",
@@ -183,6 +184,7 @@ func (r *alertChannelResource) Create(ctx context.Context, req resource.CreateRe
 		resp.Diagnostics.AddError("Could not create the alert channel", err.Error())
 		return
 	}
+	tflog.Info(ctx, "Created an alert channel", map[string]any{"id": ch.ID, "type": ch.Type})
 	// The signing secret is only in this response; the API never returns it again.
 	if ch.Secret != "" {
 		plan.SigningSecret = types.StringValue(ch.Secret)
@@ -201,6 +203,7 @@ func (r *alertChannelResource) Read(ctx context.Context, req resource.ReadReques
 	}
 	ch, err := r.data.client.GetAlertChannel(ctx, state.ID.ValueString())
 	if client.IsNotFound(err) {
+		logGone(ctx, "krakenkey_alert_channel", state.ID.ValueString())
 		resp.State.RemoveResource(ctx)
 		return
 	}
@@ -246,6 +249,7 @@ func (r *alertChannelResource) Update(ctx context.Context, req resource.UpdateRe
 		resp.Diagnostics.AddError(fmt.Sprintf("Could not update alert channel %s", state.ID.ValueString()), err.Error())
 		return
 	}
+	tflog.Info(ctx, "Updated an alert channel", map[string]any{"id": ch.ID})
 	plan.ID = state.ID
 	plan.SigningSecret = state.SigningSecret
 	resp.Diagnostics.Append(alertChannelApply(ctx, ch, &plan)...)
@@ -260,7 +264,9 @@ func (r *alertChannelResource) Delete(ctx context.Context, req resource.DeleteRe
 	}
 	if err := r.data.client.DeleteAlertChannel(ctx, state.ID.ValueString()); err != nil && !client.IsNotFound(err) {
 		resp.Diagnostics.AddError(fmt.Sprintf("Could not delete alert channel %s", state.ID.ValueString()), err.Error())
+		return
 	}
+	tflog.Info(ctx, "Deleted an alert channel", map[string]any{"id": state.ID.ValueString()})
 }
 
 // ImportState takes the channel UUID. url_wo can't be imported (the API never
@@ -326,34 +332,6 @@ func (v alertChannelOneOf) ValidateString(_ context.Context, req validator.Strin
 	if got := req.ConfigValue.ValueString(); !slices.Contains(v.allowed, got) {
 		resp.Diagnostics.AddAttributeError(req.Path, "Invalid value",
 			fmt.Sprintf("%q is not supported; use one of: %s.", got, strings.Join(v.allowed, ", ")))
-	}
-}
-
-// alertChannelEventsValidator checks every element of events against the
-// API's event list.
-type alertChannelEventsValidator struct{}
-
-func (v alertChannelEventsValidator) Description(_ context.Context) string {
-	return "each element must be one of: " + strings.Join(client.AlertEvents, ", ")
-}
-
-func (v alertChannelEventsValidator) MarkdownDescription(ctx context.Context) string {
-	return v.Description(ctx)
-}
-
-func (v alertChannelEventsValidator) ValidateSet(_ context.Context, req validator.SetRequest, resp *validator.SetResponse) {
-	if req.ConfigValue.IsNull() || req.ConfigValue.IsUnknown() {
-		return
-	}
-	for _, el := range req.ConfigValue.Elements() {
-		s, ok := el.(types.String)
-		if !ok || s.IsNull() || s.IsUnknown() {
-			continue
-		}
-		if !slices.Contains(client.AlertEvents, s.ValueString()) {
-			resp.Diagnostics.AddAttributeError(req.Path, "Invalid alert event",
-				fmt.Sprintf("%q is not an alert event; use one of: %s.", s.ValueString(), strings.Join(client.AlertEvents, ", ")))
-		}
 	}
 }
 

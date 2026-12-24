@@ -11,6 +11,7 @@ import (
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/planmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/stringplanmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/types"
+	"github.com/hashicorp/terraform-plugin-log/tflog"
 
 	"github.com/krakenkey/terraform-provider-krakenkey/internal/client"
 )
@@ -41,7 +42,7 @@ func (r *endpointRegionResource) Metadata(_ context.Context, req resource.Metada
 
 func (r *endpointRegionResource) Schema(_ context.Context, _ resource.SchemaRequest, resp *resource.SchemaResponse) {
 	resp.Schema = schema.Schema{
-		Description: "Scans an endpoint from one KrakenKey hosted probe region. Needs the Starter plan or above.",
+		Description: "Scans an endpoint from one KrakenKey hosted probe region. The plan sets how many endpoints and regions can be used.",
 		Attributes: map[string]schema.Attribute{
 			"id": schema.StringAttribute{
 				Description:   "<endpoint_id>/<region>. Also the import ID.",
@@ -103,6 +104,7 @@ func (r *endpointRegionResource) Create(ctx context.Context, req resource.Create
 		return
 	}
 	plan.ID = types.StringValue(endpointID + "/" + region)
+	tflog.Info(ctx, "Added a hosted region to an endpoint", map[string]any{"id": plan.ID.ValueString()})
 	resp.Diagnostics.Append(resp.State.Set(ctx, plan)...)
 }
 
@@ -115,6 +117,7 @@ func (r *endpointRegionResource) Read(ctx context.Context, req resource.ReadRequ
 	endpointID, region := state.EndpointID.ValueString(), state.Region.ValueString()
 	ep, err := r.data.client.GetEndpoint(ctx, endpointID)
 	if client.IsNotFound(err) {
+		logGone(ctx, "krakenkey_endpoint_region", state.ID.ValueString())
 		resp.State.RemoveResource(ctx)
 		return
 	}
@@ -123,6 +126,7 @@ func (r *endpointRegionResource) Read(ctx context.Context, req resource.ReadRequ
 		return
 	}
 	if !ep.HasRegion(region) {
+		logGone(ctx, "krakenkey_endpoint_region", state.ID.ValueString())
 		resp.State.RemoveResource(ctx)
 		return
 	}
@@ -144,7 +148,9 @@ func (r *endpointRegionResource) Delete(ctx context.Context, req resource.Delete
 	err := r.data.client.RemoveEndpointRegion(ctx, endpointID, region)
 	if err != nil && !client.IsNotFound(err) {
 		resp.Diagnostics.AddError(fmt.Sprintf("Could not remove region %s from endpoint %s", region, endpointID), err.Error())
+		return
 	}
+	tflog.Info(ctx, "Removed a hosted region from an endpoint", map[string]any{"id": state.ID.ValueString()})
 }
 
 func (r *endpointRegionResource) ImportState(ctx context.Context, req resource.ImportStateRequest, resp *resource.ImportStateResponse) {

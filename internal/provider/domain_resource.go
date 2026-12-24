@@ -15,6 +15,7 @@ import (
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/stringplanmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/schema/validator"
 	"github.com/hashicorp/terraform-plugin-framework/types"
+	"github.com/hashicorp/terraform-plugin-log/tflog"
 
 	"github.com/krakenkey/terraform-provider-krakenkey/internal/client"
 )
@@ -150,6 +151,7 @@ func (r *domainResource) Create(ctx context.Context, req resource.CreateRequest,
 			fmt.Sprintf("KrakenKey already has this domain (ID %s). Import it instead: terraform import <address> %s", d.ID, d.ID))
 		return
 	}
+	tflog.Info(ctx, "Registered a domain", map[string]any{"id": d.ID, "hostname": hostname})
 	r.apply(d, &plan)
 	resp.Diagnostics.Append(resp.State.Set(ctx, plan)...)
 }
@@ -162,6 +164,7 @@ func (r *domainResource) Read(ctx context.Context, req resource.ReadRequest, res
 	}
 	d, err := r.data.client.GetDomain(ctx, state.ID.ValueString())
 	if client.IsNotFound(err) {
+		logGone(ctx, "krakenkey_domain", state.ID.ValueString())
 		resp.State.RemoveResource(ctx)
 		return
 	}
@@ -188,7 +191,9 @@ func (r *domainResource) Delete(ctx context.Context, req resource.DeleteRequest,
 	}
 	if err := r.data.client.DeleteDomain(ctx, state.ID.ValueString()); err != nil && !client.IsNotFound(err) {
 		resp.Diagnostics.AddError("Could not delete domain "+state.ID.ValueString(), err.Error())
+		return
 	}
+	tflog.Info(ctx, "Deleted a domain", map[string]any{"id": state.ID.ValueString()})
 }
 
 func (r *domainResource) ImportState(ctx context.Context, req resource.ImportStateRequest, resp *resource.ImportStateResponse) {
@@ -239,5 +244,7 @@ func (domainHostnameValidator) ValidateString(_ context.Context, req validator.S
 	case h != strings.ToLower(h):
 		resp.Diagnostics.AddAttributeError(req.Path, "Hostname must be lowercase",
 			"KrakenKey matches hostnames exactly, so "+h+" and "+strings.ToLower(h)+" would be separate domains. Use "+strings.ToLower(h)+".")
+	case hostProblem(h) != "":
+		resp.Diagnostics.AddAttributeError(req.Path, "Invalid hostname", hostProblem(h))
 	}
 }

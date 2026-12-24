@@ -3,12 +3,12 @@
 page_title: "krakenkey_endpoint_region Resource - krakenkey"
 subcategory: ""
 description: |-
-  Scans an endpoint from one KrakenKey hosted probe region. Needs the Starter plan or above.
+  Scans an endpoint from one KrakenKey hosted probe region. The plan sets how many endpoints and regions can be used.
 ---
 
 # krakenkey_endpoint_region (Resource)
 
-Scans an endpoint from one KrakenKey hosted probe region. Needs the Starter plan or above.
+Scans an endpoint from one KrakenKey hosted probe region. The plan sets how many endpoints and regions can be used.
 
 ## Example Usage
 

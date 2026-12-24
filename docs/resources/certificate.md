@@ -3,12 +3,12 @@
 page_title: "krakenkey_certificate Resource - krakenkey"
 subcategory: ""
 description: |-
-  A TLS certificate issued by KrakenKey from a CSR. KrakenKey never sees the private key. Every name in the CSR must be on a verified domain in the account.
+  A TLS certificate issued by KrakenKey from a CSR. KrakenKey never sees the private key. Every name in the CSR must be on a verified domain in the account. A certificate that was revoked outside Terraform, or that failed, is replaced on the next apply.
 ---
 
 # krakenkey_certificate (Resource)
 
-A TLS certificate issued by KrakenKey from a CSR. KrakenKey never sees the private key. Every name in the CSR must be on a verified domain in the account.
+A TLS certificate issued by KrakenKey from a CSR. KrakenKey never sees the private key. Every name in the CSR must be on a verified domain in the account. A certificate that was revoked outside Terraform, or that failed, is replaced on the next apply.
 
 ## Example Usage
 
@@ -55,7 +55,7 @@ output "fullchain_pem" {
 
 ### Required
 
-- `csr_pem` (String) PEM certificate signing request, for example tls_cert_request.cert_request_pem. Changing it issues a new certificate.
+- `csr_pem` (String) PEM certificate signing request, for example tls_cert_request.cert_request_pem. Changing it issues a new certificate. If something else renews the certificate with a new key and CSR, such as the CLI, the next plan replaces it to go back to this CSR; set lifecycle { ignore_changes = [csr_pem] } to accept the new one instead. That is not needed for a certificate managed by a KrakenKey connector: its CSR changes are ignored.
 
 ### Optional
 
@@ -73,7 +73,7 @@ output "fullchain_pem" {
 - `fullchain_pem` (String) Leaf plus intermediates. Deploy this one.
 - `id` (String) Certificate ID.
 - `renewal_count` (Number) Number of renewals so far.
-- `status` (String) pending, issuing, issued, failed, renewing, revoking or revoked.
+- `status` (String) awaiting_csr, pending, issuing, issued, failed, renewing, revoking, revoked.
 
 <a id="nestedatt--timeouts"></a>
 ### Nested Schema for `timeouts`

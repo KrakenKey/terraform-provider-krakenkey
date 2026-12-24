@@ -2,7 +2,10 @@ package provider
 
 import (
 	"context"
+	"fmt"
+	"net/url"
 	"os"
+	"strings"
 	"time"
 
 	"github.com/hashicorp/terraform-plugin-framework/datasource"
@@ -11,6 +14,7 @@ import (
 	"github.com/hashicorp/terraform-plugin-framework/provider/schema"
 	"github.com/hashicorp/terraform-plugin-framework/resource"
 	"github.com/hashicorp/terraform-plugin-framework/types"
+	"github.com/hashicorp/terraform-plugin-log/tflog"
 
 	"github.com/krakenkey/terraform-provider-krakenkey/internal/client"
 )
@@ -77,13 +81,34 @@ func (p *krakenkeyProvider) Configure(ctx context.Context, req provider.Configur
 		return
 	}
 
+	// Falling back to the environment here could reach another account.
+	for name, value := range map[string]types.String{"api_key": cfg.APIKey, "api_url": cfg.APIURL} {
+		if value.IsUnknown() {
+			resp.Diagnostics.AddAttributeError(path.Root(name), "Unknown "+name,
+				"The value depends on something Terraform only knows after an apply. Set it to a known value or a variable, "+
+					"or apply what it depends on first with -target.")
+		}
+	}
+	if resp.Diagnostics.HasError() {
+		return
+	}
+
 	apiKey := os.Getenv("KK_API_KEY")
-	if !cfg.APIKey.IsNull() && !cfg.APIKey.IsUnknown() {
+	if !cfg.APIKey.IsNull() {
 		apiKey = cfg.APIKey.ValueString()
 	}
 	apiURL := os.Getenv("KK_API_URL")
-	if !cfg.APIURL.IsNull() && !cfg.APIURL.IsUnknown() {
+	if !cfg.APIURL.IsNull() {
 		apiURL = cfg.APIURL.ValueString()
+	}
+	// A key read from a file often ends in a newline.
+	apiKey, apiURL = strings.TrimSpace(apiKey), strings.TrimSpace(apiURL)
+	if apiURL != "" {
+		if u, err := url.Parse(apiURL); err != nil || (u.Scheme != "https" && u.Scheme != "http") || u.Host == "" {
+			resp.Diagnostics.AddAttributeError(path.Root("api_url"), "Invalid KrakenKey API URL",
+				fmt.Sprintf("api_url (or KK_API_URL) must be a full URL such as %s.", client.DefaultAPIURL))
+			return
+		}
 	}
 	if apiKey == "" {
 		resp.Diagnostics.AddAttributeError(path.Root("api_key"), "Missing KrakenKey API key",
@@ -114,6 +139,15 @@ func (p *krakenkeyProvider) Resources(_ context.Context) []func() resource.Resou
 func (p *krakenkeyProvider) DataSources(_ context.Context) []func() datasource.DataSource {
 	return []func() datasource.DataSource{
 		NewCertificateDataSource,
+		NewCertificatesDataSource,
 		NewEndpointDataSource,
 	}
+}
+
+// logGone records why a resource leaves the state on refresh, which Terraform
+// itself only shows as a planned create.
+func logGone(ctx context.Context, resourceType, id string) {
+	tflog.Warn(ctx, "Resource no longer exists in KrakenKey; removing it from state", map[string]any{
+		"resource": resourceType, "id": id,
+	})
 }

@@ -15,6 +15,7 @@ import (
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/stringplanmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/schema/validator"
 	"github.com/hashicorp/terraform-plugin-framework/types"
+	"github.com/hashicorp/terraform-plugin-log/tflog"
 
 	"github.com/krakenkey/terraform-provider-krakenkey/internal/client"
 )
@@ -60,6 +61,7 @@ func (r *endpointResource) Schema(_ context.Context, _ resource.SchemaRequest, r
 				Description:   "Hostname to scan. Changing it creates a new endpoint.",
 				Required:      true,
 				PlanModifiers: []planmodifier.String{stringplanmodifier.RequiresReplace()},
+				Validators:    []validator.String{stringCheck{description: "a domain name", problem: hostProblem}},
 			},
 			"port": schema.Int64Attribute{
 				Description: "Port to scan. Default 443. Changing it creates a new endpoint.",
@@ -78,6 +80,7 @@ func (r *endpointResource) Schema(_ context.Context, _ resource.SchemaRequest, r
 			"label": schema.StringAttribute{
 				Description: "Display label, up to 100 characters.",
 				Optional:    true,
+				Validators:  []validator.String{maxLength(100)},
 			},
 			"is_active": schema.BoolAttribute{
 				Description: "Whether scanning is on. Default true.",
@@ -142,6 +145,8 @@ func (r *endpointResource) Create(ctx context.Context, req resource.CreateReques
 	// Save the ID straight away so a failure below doesn't orphan the endpoint.
 	resp.Diagnostics.Append(resp.State.SetAttribute(ctx, path.Root("id"), ep.ID)...)
 
+	tflog.Info(ctx, "Created an endpoint", map[string]any{"id": ep.ID, "host": host, "port": port})
+
 	// The create call has no is_active field, so turning scanning off is a second call.
 	if !plan.IsActive.ValueBool() && ep.IsActive {
 		ep, err = c.UpdateEndpoint(ctx, ep.ID, map[string]any{"isActive": false})
@@ -162,6 +167,7 @@ func (r *endpointResource) Read(ctx context.Context, req resource.ReadRequest, r
 	}
 	ep, err := r.data.client.GetEndpoint(ctx, state.ID.ValueString())
 	if client.IsNotFound(err) {
+		logGone(ctx, "krakenkey_endpoint", state.ID.ValueString())
 		resp.State.RemoveResource(ctx)
 		return
 	}
@@ -199,6 +205,7 @@ func (r *endpointResource) Update(ctx context.Context, req resource.UpdateReques
 			resp.Diagnostics.AddError(fmt.Sprintf("Could not update endpoint %s", state.ID.ValueString()), err.Error())
 			return
 		}
+		tflog.Info(ctx, "Updated an endpoint", map[string]any{"id": ep.ID})
 		applyEndpoint(ep, &plan)
 	} else {
 		plan.CreatedAt = state.CreatedAt
@@ -215,7 +222,9 @@ func (r *endpointResource) Delete(ctx context.Context, req resource.DeleteReques
 	err := r.data.client.DeleteEndpoint(ctx, state.ID.ValueString())
 	if err != nil && !client.IsNotFound(err) {
 		resp.Diagnostics.AddError(fmt.Sprintf("Could not delete endpoint %s", state.ID.ValueString()), err.Error())
+		return
 	}
+	tflog.Info(ctx, "Deleted an endpoint", map[string]any{"id": state.ID.ValueString()})
 }
 
 func (r *endpointResource) ImportState(ctx context.Context, req resource.ImportStateRequest, resp *resource.ImportStateResponse) {

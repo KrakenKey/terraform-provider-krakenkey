@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/hashicorp/terraform-plugin-framework/datasource"
@@ -49,12 +50,12 @@ func (d *certificateDataSource) Schema(_ context.Context, _ datasource.SchemaReq
 		return schema.StringAttribute{Description: desc, Computed: true}
 	}
 	resp.Schema = schema.Schema{
-		Description: "Reads an existing KrakenKey TLS certificate by ID. The PEM attributes and expiry are only set while the certificate is issued.",
+		Description: "Reads an existing KrakenKey TLS certificate by ID. The PEM attributes and expiry are set while there is a certificate in use: when the status is issued, or renewing (the current certificate stays valid during a renewal).",
 		Attributes: map[string]schema.Attribute{
 			"id":             schema.StringAttribute{Description: "Certificate ID.", Required: true},
 			"csr_pem":        str("PEM certificate signing request the certificate was issued from."),
 			"auto_renew":     schema.BoolAttribute{Description: "Whether KrakenKey renews the certificate inside the plan's renewal window.", Computed: true},
-			"status":         str("pending, issuing, issued, failed, renewing, revoking or revoked."),
+			"status":         str(strings.Join(client.CertificateStatuses, ", ") + "."),
 			"failure_reason": str("Why the last issuance or renewal failed, if it did."),
 			"cert_pem":       str("Leaf certificate. Most servers want fullchain_pem instead."),
 			"chain_pem":      str("Intermediate certificates only."),

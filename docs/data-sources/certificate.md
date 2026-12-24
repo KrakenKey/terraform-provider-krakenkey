@@ -3,12 +3,12 @@
 page_title: "krakenkey_certificate Data Source - krakenkey"
 subcategory: ""
 description: |-
-  Reads an existing KrakenKey TLS certificate by ID. The PEM attributes and expiry are only set while the certificate is issued.
+  Reads an existing KrakenKey TLS certificate by ID. The PEM attributes and expiry are set while there is a certificate in use: when the status is issued, or renewing (the current certificate stays valid during a renewal).
 ---
 
 # krakenkey_certificate (Data Source)
 
-Reads an existing KrakenKey TLS certificate by ID. The PEM attributes and expiry are only set while the certificate is issued.
+Reads an existing KrakenKey TLS certificate by ID. The PEM attributes and expiry are set while there is a certificate in use: when the status is issued, or renewing (the current certificate stays valid during a renewal).
 
 ## Example Usage
 
@@ -44,4 +44,4 @@ output "certificate_expires_at" {
 - `failure_reason` (String) Why the last issuance or renewal failed, if it did.
 - `fullchain_pem` (String) Leaf plus intermediates. Deploy this one.
 - `renewal_count` (Number) Number of renewals so far.
-- `status` (String) pending, issuing, issued, failed, renewing, revoking or revoked.
+- `status` (String) awaiting_csr, pending, issuing, issued, failed, renewing, revoking, revoked.

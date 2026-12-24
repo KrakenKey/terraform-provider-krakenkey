@@ -68,10 +68,30 @@ func TestCertificateDataSource_issued(t *testing.T) {
 	})
 }
 
-func TestCertificateDataSource_notIssued(t *testing.T) {
+func TestCertificateDataSource_renewing(t *testing.T) {
 	api, srv := newFakeAPI(t)
 	certDSSeed(api)
-	for name, status := range map[string]string{"renewing": "renewing", "failed": "failed"} {
+	api.set(1, "status", "renewing")
+	resource.UnitTest(t, resource.TestCase{
+		ProtoV6ProviderFactories: factories(),
+		Steps: []resource.TestStep{
+			{
+				// The current certificate stays in use until the new one is issued.
+				Config: certDSConfig(srv.URL, "1"),
+				Check: resource.ComposeAggregateTestCheckFunc(
+					resource.TestCheckResourceAttr(certDS, "status", "renewing"),
+					resource.TestCheckResourceAttr(certDS, "fullchain_pem", "LEAF-v3CHAIN"),
+					resource.TestCheckResourceAttr(certDS, "expires_at", "2027-01-03T00:00:00Z"),
+				),
+			},
+		},
+	})
+}
+
+func TestCertificateDataSource_notInUse(t *testing.T) {
+	api, srv := newFakeAPI(t)
+	certDSSeed(api)
+	for name, status := range map[string]string{"revoked": "revoked", "failed": "failed"} {
 		t.Run(name, func(t *testing.T) {
 			api.set(1, "status", status)
 			api.set(1, "failureReason", "ACME challenge delegation missing")

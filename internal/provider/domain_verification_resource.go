@@ -14,6 +14,7 @@ import (
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/planmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/stringplanmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/types"
+	"github.com/hashicorp/terraform-plugin-log/tflog"
 
 	"github.com/krakenkey/terraform-provider-krakenkey/internal/client"
 )
@@ -101,6 +102,7 @@ func (r *domainVerificationResource) Create(ctx context.Context, req resource.Cr
 		resp.Diagnostics.AddError("Domain "+id+" was not verified", err.Error())
 		return
 	}
+	tflog.Info(ctx, "Verified a domain", map[string]any{"id": id})
 	plan.ID = plan.DomainID
 	plan.Verified = types.BoolValue(true)
 	resp.Diagnostics.Append(resp.State.Set(ctx, plan)...)
@@ -132,6 +134,9 @@ func (r *domainVerificationResource) waitForVerified(ctx context.Context, id str
 		} else if !domainVerifyRetryable(err) {
 			return err
 		}
+		tflog.Debug(ctx, "Domain is not verified yet", map[string]any{
+			"id": id, "hostname": d.Hostname, "wait": wait.String(), "reason": err.Error(),
+		})
 		select {
 		case <-ctx.Done():
 			return fmt.Errorf("KrakenKey could not find the TXT record %s = %q before the create timeout ran out. "+
@@ -166,6 +171,7 @@ func (r *domainVerificationResource) Read(ctx context.Context, req resource.Read
 	}
 	d, err := r.data.client.GetDomain(ctx, state.DomainID.ValueString())
 	if client.IsNotFound(err) {
+		logGone(ctx, "krakenkey_domain_verification", state.DomainID.ValueString())
 		resp.State.RemoveResource(ctx)
 		return
 	}
@@ -176,6 +182,7 @@ func (r *domainVerificationResource) Read(ctx context.Context, req resource.Read
 	// An unverified domain (for example after the daily re-check failed)
 	// drops out of state, so the next plan verifies it again.
 	if !d.IsVerified {
+		tflog.Warn(ctx, "Domain is no longer verified; planning to verify it again", map[string]any{"id": d.ID, "hostname": d.Hostname})
 		resp.State.RemoveResource(ctx)
 		return
 	}

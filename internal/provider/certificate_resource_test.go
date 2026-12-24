@@ -26,12 +26,15 @@ type fakeAPI struct {
 	certs   map[int]map[string]any
 	nextID  int
 	revoked []int
+	// foreign certificates belong to another member of the organization, who is
+	// the only one who can revoke them.
+	foreign map[int]bool
 	// failWith makes new certificates fail with this reason instead of issuing.
 	failWith string
 }
 
 func newFakeAPI(t *testing.T) (*fakeAPI, *httptest.Server) {
-	f := &fakeAPI{certs: map[int]map[string]any{}, nextID: 1}
+	f := &fakeAPI{certs: map[int]map[string]any{}, foreign: map[int]bool{}, nextID: 1}
 	srv := httptest.NewServer(http.HandlerFunc(f.serve))
 	t.Cleanup(srv.Close)
 	return f, srv
@@ -52,6 +55,14 @@ func (f *fakeAPI) serve(w http.ResponseWriter, r *http.Request) {
 	var body map[string]any
 	_ = json.NewDecoder(r.Body).Decode(&body)
 
+	if r.URL.Path == "/certs/tls" && r.Method == http.MethodGet {
+		list := []map[string]any{}
+		for _, cert := range f.certs {
+			list = append(list, cert)
+		}
+		reply(200, list)
+		return
+	}
 	if r.URL.Path == "/certs/tls" && r.Method == http.MethodPost {
 		id := f.nextID
 		f.nextID++
@@ -85,15 +96,23 @@ func (f *fakeAPI) serve(w http.ResponseWriter, r *http.Request) {
 		}
 		reply(200, cert)
 	case r.Method == http.MethodGet && m[2] == "/chain":
-		if cert["status"] != "issued" {
-			reply(400, map[string]any{"statusCode": 400, "message": "not issued"})
+		if cert["crtPem"] == nil {
+			reply(400, map[string]any{"statusCode": 400, "message": "Certificate has not been issued yet."})
 			return
 		}
-		reply(200, map[string]any{"chainPem": "CHAIN", "fullChainPem": cert["crtPem"].(string) + "CHAIN"})
+		reply(200, map[string]any{"leafCert": map[string]any{}, "intermediates": []any{}, "fullChainPem": cert["crtPem"].(string) + cert["chainPem"].(string)})
 	case r.Method == http.MethodPatch && m[2] == "":
 		cert["autoRenew"] = body["autoRenew"]
 		reply(200, cert)
 	case r.Method == http.MethodPost && m[2] == "/revoke":
+		if f.foreign[id] {
+			reply(404, map[string]any{"statusCode": 404, "message": fmt.Sprintf("Certificate #%d not found or access denied", id)})
+			return
+		}
+		if cert["status"] != "issued" {
+			reply(400, map[string]any{"statusCode": 400, "message": fmt.Sprintf("Certificate must be in 'issued' state to revoke. Current status: %s", cert["status"])})
+			return
+		}
 		cert["status"] = "revoked"
 		f.revoked = append(f.revoked, id)
 		reply(200, map[string]any{"id": id, "status": "revoking"})
@@ -169,6 +188,7 @@ func TestCertificate_lifecycle(t *testing.T) {
 					resource.TestCheckResourceAttr(res, "id", "1"),
 					resource.TestCheckResourceAttr(res, "status", "issued"),
 					resource.TestCheckResourceAttr(res, "cert_pem", "LEAF-v1"),
+					resource.TestCheckResourceAttr(res, "chain_pem", "CHAIN"),
 					resource.TestCheckResourceAttr(res, "fullchain_pem", "LEAF-v1CHAIN"),
 					resource.TestCheckResourceAttr(res, "auto_renew", "true"),
 					resource.TestCheckResourceAttr(res, "revoke_on_destroy", "false"),
