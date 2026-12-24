@@ -341,7 +341,7 @@ func (r *certificateResource) Delete(ctx context.Context, req resource.DeleteReq
 	}
 	// Look first: the API refuses to revoke a certificate twice, and answers 404
 	// both for a certificate that is gone and for one of another member of the
-	// organization, which only they can revoke.
+	// organization that this key's owner may not revoke.
 	cert, err := r.data.client.GetCertificate(ctx, id)
 	if client.IsNotFound(err) {
 		return
@@ -356,8 +356,8 @@ func (r *certificateResource) Delete(ctx context.Context, req resource.DeleteReq
 	err = r.data.client.RevokeCertificate(ctx, id)
 	if client.IsNotFound(err) {
 		resp.Diagnostics.AddError(fmt.Sprintf("Could not revoke certificate %d", id),
-			"Only the member of the organization who requested the certificate can revoke it. "+
-				"Ask them to revoke it, or set revoke_on_destroy = false, apply, and destroy again.")
+			"Only the member of the organization who requested the certificate, or an owner or admin, can revoke it. "+
+				"Ask one of them to revoke it, or set revoke_on_destroy = false, apply, and destroy again.")
 		return
 	}
 	if err != nil {

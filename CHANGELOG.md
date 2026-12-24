@@ -4,6 +4,8 @@ Changes before 0.3.0 are in the [GitHub releases](https://github.com/KrakenKey/t
 
 ## Unreleased
 
+## v0.3.0 (2026-12-24)
+
 ### Added
 
 - Data source `krakenkey_certificates` lists certificates, optionally only those for a domain or with certain statuses.

@@ -116,7 +116,7 @@ KrakenKey takes a CSR, not key parameters, and never sees the private key. The n
 |----------|------|----------|-------------|
 | `csr_pem` | string | yes | PEM CSR, e.g. from `tls_cert_request`. Changing it forces a new resource. |
 | `auto_renew` | bool | no | Server-side automatic renewal. Default `true` (the API default). Updated in place with `PATCH`. |
-| `revoke_on_destroy` | bool | no | Default `false`: destroy and replacement only remove the certificate from state. `true` revokes it first, unless it is already revoked or never became valid. Only the member who requested a certificate can revoke it. |
+| `revoke_on_destroy` | bool | no | Default `false`: destroy and replacement only remove the certificate from state. `true` revokes it first, unless it is already revoked or never became valid. Only the member who requested a certificate, or an owner or admin of the organization, can revoke it. |
 | `timeouts.create` | string | no | How long create waits for issuance. Default `20m`. |
 
 #### Attributes
